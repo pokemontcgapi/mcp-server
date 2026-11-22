@@ -247,6 +247,33 @@ The revision is the library's, not a claim of our own: `SUPPORTED_PROTOCOL_VERSI
 `@modelcontextprotocol/server@2.0.0` tops out at `2025-11-25`, so a client that asks for anything
 newer is answered with that. Verified against the published package, not read off a changelog.
 
+## Over HTTP
+
+The package carries a second entry, `dist/http-main.js`, that serves the same thirteen tools over
+streamable HTTP. It is what runs behind the hosted server; the stdio entry above is unchanged.
+
+Over HTTP the server holds no key of its own. Each request carries a Bearer token, the server checks
+it against the API's token introspection endpoint, and calls the API with it, so usage lands on the
+account of whoever is calling. A request without a token gets a `401` whose `WWW-Authenticate` header
+points at `/.well-known/oauth-protected-resource/mcp`, which names the authorization server. The same
+metadata is also available at `/.well-known/oauth-protected-resource`.
+
+To try it from a clone, with an API key in place of an OAuth token:
+
+```bash
+npm ci && npm run build
+PTCG_MCP_ACCEPT_API_KEYS=1 PTCG_MCP_PUBLIC_URL=http://localhost:8080/mcp node dist/http-main.js
+
+# in a second terminal
+claude mcp add --transport http pokemontcgapi-http http://localhost:8080/mcp --header "Authorization: Bearer your-key"
+```
+
+It is not a second `bin`: with two, `npx -y @pokemontcgapi/mcp` could no longer tell which one to run.
+`PTCG_MCP_ACCEPT_API_KEYS` is for local testing only. With `PTCG_MCP_ACCEPT_API_KEYS=1`, the server
+listens only on `127.0.0.1`. The other settings are `PORT`,
+`PTCG_MCP_PUBLIC_URL`, `PTCG_OAUTH_ISSUER`, `PTCG_BASE_URL`, `PTCG_MCP_INTROSPECTION_URL`, `PTCG_MCP_PROXY_SECRET` and
+`PTCG_MCP_ALLOWED_HOSTS`; `src/http-main.ts` lists their defaults.
+
 ## Also available
 
 - **TypeScript SDK**, zero runtime dependencies: [`@pokemontcgapi/sdk`](https://www.npmjs.com/package/@pokemontcgapi/sdk) — [source](https://github.com/pokemontcgapi/sdk-typescript)

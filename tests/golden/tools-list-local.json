@@ -1,0 +1,834 @@
+[
+  {
+    "name": "ptcg_search_cards",
+    "title": "Search Pokémon cards",
+    "description": "Search the Pokémon TCG card catalogue by name, set, print region, rarity, artist or release window. Returns one row per printing with its set, rarity, illustrator and euro price index. Print regions are WEST (176 sets), JP (379 sets) and CN (96 sets, Simplified Chinese), measured 2026-09-16. Japanese sets are not translations of Western ones: they have their own boundaries, their own numbering and their own release dates, so a Japanese set and its international counterpart are two different rows. Card names exist in eight locales, and they are far from equally filled. Measured 2026-09-16 against 57,450 cards: en 57,421, fr 42,858, de 42,604, ja 27,230, it 21,644, es 21,003, pt 13,822, zh 3,492. Passing lang= replaces the name field itself and falls back to English when a translation is missing, so a thin locale answers mostly in English. Set names are not translated. Card game text is present since 2026-09-03, in English, and unevenly. Measured 2026-09-16: attacks on 29.9% of the catalogue, subtypes on 35.0%, weaknesses on 28.0%, flavor_text on 17.9%, abilities on 7.0%, rules on 5.1%. It sits on the 20,725 Western printings, so read against those alone attacks is on 82.9% of them, while Japanese and Chinese printings carry none. Check the field on the card in hand rather than assuming: a null attacks means we do not hold it, never that the card has no attack. Still empty for every card: level, and legalities — deck legality is a question this API cannot answer, so say so rather than inferring it. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Card name or part of it, e.g. \"charizard\"."
+        },
+        "set": {
+          "type": "string",
+          "description": "Set code, e.g. \"bs\", \"sv3\", or several separated by commas. Use ptcg_list_sets to find it."
+        },
+        "region": {
+          "type": "string",
+          "enum": [
+            "WEST",
+            "JP",
+            "CN"
+          ],
+          "description": "Print region of the set the card belongs to."
+        },
+        "rarity": {
+          "type": "string",
+          "description": "Exact printed rarity. Use ptcg_get_reference to list valid values."
+        },
+        "artist": {
+          "type": "string",
+          "description": "Illustrator name."
+        },
+        "released_from": {
+          "type": "string",
+          "description": "ISO date, inclusive lower bound on the set release date."
+        },
+        "released_to": {
+          "type": "string",
+          "description": "ISO date, inclusive upper bound on the set release date."
+        },
+        "lang": {
+          "type": "string",
+          "enum": [
+            "en",
+            "fr",
+            "de",
+            "ja",
+            "it",
+            "es",
+            "pt",
+            "zh"
+          ],
+          "description": "Return card names in this locale."
+        },
+        "order_by": {
+          "type": "string",
+          "description": "e.g. \"-set.releaseDate\", \"name\". Sorting always ends with id."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Rows, capped at 50."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Opaque cursor from a previous call. Never construct one."
+        },
+        "q": {
+          "type": "string",
+          "description": "Escape hatch: raw Lucene-style query. Field names are camelCase and dotted (set.code, set.releaseDate, nationalPokedexNumbers) while response keys are snake_case. Only use this when the named arguments above cannot express the question."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_get_cards",
+    "title": "Get Pokémon cards by id",
+    "description": "Fetch one or many cards by id, in a single call. Ids join set code and collector number, e.g. \"bs-4\"; the historical alias \"base1-4\" resolves on the same route. A complete native id wins over a legacy alias; otherwise the legacy resolves even with a JP set prefix. Unresolved ids are listed in missing, with existing candidates in missing_details when the API provides them. Card game text is present since 2026-09-03, in English, and unevenly. Measured 2026-09-16: attacks on 29.9% of the catalogue, subtypes on 35.0%, weaknesses on 28.0%, flavor_text on 17.9%, abilities on 7.0%, rules on 5.1%. It sits on the 20,725 Western printings, so read against those alone attacks is on 82.9% of them, while Japanese and Chinese printings carry none. Check the field on the card in hand rather than assuming: a null attacks means we do not hold it, never that the card has no attack. Still empty for every card: level, and legalities — deck legality is a question this API cannot answer, so say so rather than inferring it. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "Card ids, 1 to 100."
+        },
+        "lang": {
+          "type": "string",
+          "enum": [
+            "en",
+            "fr",
+            "de",
+            "ja",
+            "it",
+            "es",
+            "pt",
+            "zh"
+          ]
+        },
+        "include_prices": {
+          "type": "boolean",
+          "description": "Attach the full price list to each card."
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_get_card_prices",
+    "title": "Get prices for a Pokémon card",
+    "description": "Every current price observation for one card, each with its source, basis, printing, grade, sample size and the day it is for. There is no printing filter: 1st Edition, Unlimited, holofoil, reverse holofoil and graded rows all come back together, so you must read printing, condition and grading on each row rather than taking the first price. basis distinguishes GUIDE (a figure published upstream) from DERIVED (computed by us). PTCG_INDEX is our own composite in EUR and carries sample_n. Every observation carries as_of and is delayed by at least a day — never quote a price without its as_of date and its source. Each row also carries its locale, and a card read with include=prices returns every locale the plan allows: the currency is not the language, so never compare a French row with an English one without saying so. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Card id, e.g. \"bs-4\" or \"base1-4\"."
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "EUR",
+            "USD"
+          ],
+          "description": "Only show rows already denominated in this currency. Nothing is ever converted."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_list_sets",
+    "title": "List Pokémon TCG sets",
+    "description": "Every set with its code, series, print region, release date and, where we hold it, printed total: no Japanese set has one. One call answers questions like \"every Japanese set released in 2024\". Print regions are WEST (176 sets), JP (379 sets) and CN (96 sets, Simplified Chinese), measured 2026-09-16. Japanese sets are not translations of Western ones: they have their own boundaries, their own numbering and their own release dates, so a Japanese set and its international counterpart are two different rows. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "type": "string",
+          "enum": [
+            "WEST",
+            "JP",
+            "CN"
+          ]
+        },
+        "series": {
+          "type": "string",
+          "description": "Era or series name, e.g. \"Scarlet & Violet\"."
+        },
+        "name": {
+          "type": "string",
+          "description": "Set name or part of it."
+        },
+        "released_from": {
+          "type": "string",
+          "description": "ISO date, inclusive lower bound."
+        },
+        "released_to": {
+          "type": "string",
+          "description": "ISO date, inclusive upper bound."
+        },
+        "order_by": {
+          "type": "string",
+          "description": "e.g. \"-release_date\" (default) or \"release_date\"."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_get_reference",
+    "title": "List the closed vocabularies",
+    "description": "The exact strings the catalogue uses for types, supertypes, subtypes and rarities. Call this before filtering on a rarity or a type rather than guessing the wording — \"Rare Rainbow\" and \"Rainbow Rare\" are not the same string, and only one of them matches. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "vocabulary": {
+          "type": "string",
+          "enum": [
+            "types",
+            "supertypes",
+            "rarities",
+            "subtypes"
+          ]
+        }
+      },
+      "required": [
+        "vocabulary"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_list_artists",
+    "title": "List card illustrators",
+    "description": "Illustrators with the number of cards each has drawn, deduplicated across 30 years of printings. Use the returned name with the artist argument of ptcg_search_cards to get their cards. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Illustrator name or part of it."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_get_catalogue_status",
+    "title": "What this catalogue actually covers",
+    "description": "Live counts and coverage for the catalogue: sets per print region, card total, which locales carry card names, and which data is explicitly NOT present. Call this before telling a user what the API can and cannot answer. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_search_sealed",
+    "title": "Search sealed products",
+    "description": "Booster boxes, booster packs, elite trainer boxes, tins, blisters and collections, by name, set, kind or language, each with its set, release date, the languages it physically exists in and its euro index. Covers the international, Japanese and Simplified Chinese lines: the Chinese line carries languages [\"zh\"]. 1 credit per 50 rows; a language filter scans pages of 100 (2 credits each) and keeps the matching rows. Quotes are a separate call, ptcg_get_sealed_prices, with the id returned here. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Product name or part of it, e.g. \"evolving skies booster box\", or an exact sku."
+        },
+        "set": {
+          "type": "string",
+          "description": "Set code, slug or alternate id, as returned by ptcg_list_sets."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Product kind as printed in the kind column: BOOSTER_BOX, BOOSTER_PACK, ETB, TIN, BLISTER, COLLECTION and others. Read the values off a search rather than guessing; an unknown kind returns no rows."
+        },
+        "language": {
+          "type": "string",
+          "description": "Keep only products whose languages contains this ISO 639-1 code, e.g. \"zh\" for the Simplified Chinese line, \"ja\", \"en\". Scans pages of 100 at 2 credits each."
+        },
+        "lang": {
+          "type": "string",
+          "enum": [
+            "en",
+            "fr",
+            "de",
+            "ja",
+            "it",
+            "es",
+            "pt",
+            "zh"
+          ],
+          "description": "Return product names in this locale, falling back to English."
+        },
+        "order_by": {
+          "type": "string",
+          "description": "\"-release_date\" (default), \"release_date\", \"name\", \"sku\", \"updated_at\", \"set\", \"-index_eur\" or \"-last_price_at\". Every order ends on sku."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Rows, capped at 50."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Opaque cursor from a previous call. Never construct one."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_get_sealed_prices",
+    "title": "Get prices for a sealed product",
+    "description": "Every current price observation for one sealed product, by the id ptcg_search_sealed returns (its sku), each with its source, basis, the language the box is printed in and the day it is for, plus the product index in euro. 3 credits: one for the product, two for the quotes. Sealed products (booster boxes, booster packs, elite trainer boxes, tins, blisters, collections) cover the international, Japanese and Simplified Chinese lines: languages on each product lists the languages it physically exists in, and the Simplified Chinese line (273 products on 2026-10-30, in the cn- sets) carries [\"zh\"]. The list has no language filter. Sealed quotes have no condition, printing or grading; their locale is the language the box is printed in, Cardmarket LOW and TREND under zh for the Chinese line, delayed by at least a day like every row, and rows under a locale other than en follow the plan rules of the cards. Never quote a price without its as_of date and its source. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Product id (its sku) or slug, e.g. \"evolving-skies-booster-box\"."
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "EUR",
+            "USD"
+          ],
+          "description": "Only show rows already denominated in this currency. Nothing is ever converted."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_identify_card_from_image",
+    "title": "Identify a card from a photo",
+    "description": "Recognise a Pokemon card from a photograph and return ranked candidates. Use this instead of guessing from what you see in an image: reprints share their artwork, so visual identification alone cannot name a printing, and this tool says so when it cannot. Costs 25 credits per call against 1 for a lookup — do not call it in a loop. Pass `set` or `region` when the user has told you either. Included from the Growth plan up: on a trial or Developer key it answers PLAN_REQUIRED without spending credits, and retrying will not change that. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "image_base64": {
+          "type": "string",
+          "description": "The photograph, base64-encoded. A data: URL prefix is accepted and stripped."
+        },
+        "set": {
+          "type": "string",
+          "description": "Set code to restrict to, e.g. \"sv3\". Resolves reprint ties."
+        },
+        "region": {
+          "type": "string",
+          "enum": [
+            "WEST",
+            "JP",
+            "CN"
+          ],
+          "description": "Print region to restrict to."
+        },
+        "top_k": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Candidates to return. Default 3."
+        },
+        "include": {
+          "type": "string",
+          "description": "Optional index, prices, or index,prices. Adds 1 and/or 4 credits for top_k <= 10."
+        }
+      },
+      "required": [
+        "image_base64"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_measure_centering",
+    "title": "Measure card centering from a photo",
+    "description": "Measure ratios, uncertainty and editable geometry from one face. Costs 25 credits; do not call in a loop. needs-review without grade ceilings is expected. If corners are wrong, ask the person to correct them and measure again. Grade ceilings follow a person checking or moving the lines in the app (confirm is deliberately not an MCP tool), or known ratios via ptcg_grade_centering. Never claim an assistant checked the lines on behalf of a person. Growth and higher; Developer excluded. Verified Free trial: 5 measure and 5 confirm calls independently; grade and standards have no separate trial call counter. Always display: ceiling from centering alone, not a prediction of the final grade. Never call results verified or certified. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "image_base64": {
+          "type": "string",
+          "description": "Photo bytes as base64, optionally a data URL. Entire API body <=10 MiB; single-frame image <=40 MP."
+        },
+        "face": {
+          "type": "string",
+          "enum": [
+            "front",
+            "back"
+          ]
+        },
+        "card_size": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "small"
+          ],
+          "default": "standard"
+        },
+        "corners": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Optional TL, TR, BR, BL points in EXIF-oriented image pixels reduced to longest edge <=2560 px. Do not invent corrections.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "image_base64",
+        "face"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_grade_centering",
+    "title": "Grade known centering ratios",
+    "description": "Calculate centering-only maximum grades from ratios already known. Costs 1 credit. Supply at least one face/axis ratio; never guess missing faces or axes. Read incomplete, missing_faces and missing_axes; missing measurements can lower the ceiling. Numeric 1 is ambiguous; use 55, 0.55, 55/45 or [55,45]. Do not mix nested and corresponding flat fields. Growth and higher; Developer excluded. Verified Free trial: 5 measure and 5 confirm calls independently; grade and standards have no separate trial call counter. Always display: ceiling from centering alone, not a prediction of the final grade. Never call results verified or certified. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "front_lr": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "not": {
+                "const": 1
+              }
+            },
+            {
+              "type": "string",
+              "description": "Known ratio, e.g. 55/45 or 0.55. Do not guess face or axis."
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          ]
+        },
+        "front_tb": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "not": {
+                "const": 1
+              }
+            },
+            {
+              "type": "string",
+              "description": "Known ratio, e.g. 55/45 or 0.55. Do not guess face or axis."
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          ]
+        },
+        "back_lr": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "not": {
+                "const": 1
+              }
+            },
+            {
+              "type": "string",
+              "description": "Known ratio, e.g. 55/45 or 0.55. Do not guess face or axis."
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          ]
+        },
+        "back_tb": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "not": {
+                "const": 1
+              }
+            },
+            {
+              "type": "string",
+              "description": "Known ratio, e.g. 55/45 or 0.55. Do not guess face or axis."
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          ]
+        },
+        "front": {
+          "type": "object",
+          "properties": {
+            "lr": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "not": {
+                    "const": 1
+                  }
+                },
+                {
+                  "type": "string",
+                  "description": "Known ratio, e.g. 55/45 or 0.55. Do not guess face or axis."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              ]
+            },
+            "tb": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "not": {
+                    "const": 1
+                  }
+                },
+                {
+                  "type": "string",
+                  "description": "Known ratio, e.g. 55/45 or 0.55. Do not guess face or axis."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              ]
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "lr"
+              ]
+            },
+            {
+              "required": [
+                "tb"
+              ]
+            }
+          ],
+          "additionalProperties": false
+        },
+        "back": {
+          "type": "object",
+          "properties": {
+            "lr": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "not": {
+                    "const": 1
+                  }
+                },
+                {
+                  "type": "string",
+                  "description": "Known ratio, e.g. 55/45 or 0.55. Do not guess face or axis."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              ]
+            },
+            "tb": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "not": {
+                    "const": 1
+                  }
+                },
+                {
+                  "type": "string",
+                  "description": "Known ratio, e.g. 55/45 or 0.55. Do not guess face or axis."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              ]
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "lr"
+              ]
+            },
+            {
+              "required": [
+                "tb"
+              ]
+            }
+          ],
+          "additionalProperties": false
+        },
+        "house": {
+          "type": "string",
+          "enum": [
+            "PSA",
+            "BGS",
+            "CGC",
+            "SGC"
+          ]
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "front_lr"
+          ]
+        },
+        {
+          "required": [
+            "front_tb"
+          ]
+        },
+        {
+          "required": [
+            "back_lr"
+          ]
+        },
+        {
+          "required": [
+            "back_tb"
+          ]
+        },
+        {
+          "required": [
+            "front"
+          ]
+        },
+        {
+          "required": [
+            "back"
+          ]
+        }
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ptcg_get_centering_standards",
+    "title": "Read centering standards",
+    "description": "Read PSA/BGS/CGC/SGC centering thresholds and sources. Costs 1 credit. Preserve official/interpreted/approximate source status and rounding rules; SGC has no published back table. Source review dates describe provenance, not result certification. Growth and higher; Developer excluded. Verified Free trial: 5 measure and 5 confirm calls independently; grade and standards have no separate trial call counter. Always display: ceiling from centering alone, not a prediction of the final grade. Never call results verified or certified. If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "house": {
+          "type": "string",
+          "enum": [
+            "PSA",
+            "BGS",
+            "CGC",
+            "SGC"
+          ]
+        },
+        "face": {
+          "type": "string",
+          "enum": [
+            "front",
+            "back"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]

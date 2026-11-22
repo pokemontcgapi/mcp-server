@@ -49,10 +49,26 @@ export interface Envelope<T> {
 export class Api {
   private readonly baseUrl: string;
   private readonly apiKey: string | undefined;
+  private readonly extraHeaders: Readonly<Record<string, string>>;
 
-  constructor(baseUrl = process.env['PTCG_BASE_URL'] ?? DEFAULT_BASE_URL, apiKey = process.env['PTCG_API_KEY']) {
+  /**
+   * `extraHeaders` viaggia con ogni richiesta. Lo usa solo il server HTTP, per
+   * provare all'API che un token OAuth lo sta presentando lui (vedi http.ts).
+   */
+  constructor(
+    baseUrl = process.env['PTCG_BASE_URL'] ?? DEFAULT_BASE_URL,
+    apiKey = process.env['PTCG_API_KEY'],
+    extraHeaders: Readonly<Record<string, string>> = {},
+    private readonly redirect?: RequestInit['redirect'],
+  ) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.apiKey = apiKey;
+    this.extraHeaders = extraHeaders;
+  }
+
+  /** Vuota conta come assente: e' il segnaposto non espanso di una configurazione sbagliata. */
+  get hasKey(): boolean {
+    return this.apiKey !== undefined && this.apiKey !== '';
   }
 
   private referencePending: Promise<Record<string, readonly string[]>> | null = null;
@@ -110,6 +126,7 @@ export class Api {
     const url = `${this.baseUrl}${path}${query === '' ? '' : `?${query}`}`;
 
     const headers: Record<string, string> = {
+      ...this.extraHeaders,
       accept: 'application/json',
       'user-agent': '@pokemontcgapi/mcp',
     };
@@ -119,7 +136,11 @@ export class Api {
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
     try {
-      const response = await fetch(url, { headers, signal: controller.signal });
+      const response = await fetch(url, {
+        headers,
+        signal: controller.signal,
+        ...(this.redirect === undefined ? {} : { redirect: this.redirect }),
+      });
 
       if (!response.ok) {
         let body: ApiErrorShape = { code: `HTTP_${response.status}`, message: response.statusText };
@@ -155,6 +176,7 @@ export class Api {
     for (const [key, value] of Object.entries(fields)) form.set(key, value);
 
     const headers: Record<string, string> = {
+      ...this.extraHeaders,
       accept: 'application/json',
       'user-agent': '@pokemontcgapi/mcp',
     };
@@ -171,6 +193,7 @@ export class Api {
         headers,
         body: form,
         signal: controller.signal,
+        ...(this.redirect === undefined ? {} : { redirect: this.redirect }),
       });
 
       if (!response.ok) {
@@ -192,6 +215,7 @@ export class Api {
   /** JSON POST, never retried: used for known centering ratios. */
   async postJson<T>(path: string, body: Record<string, unknown>): Promise<T> {
     const headers: Record<string, string> = {
+      ...this.extraHeaders,
       accept: 'application/json', 'content-type': 'application/json', 'user-agent': '@pokemontcgapi/mcp',
     };
     if (this.apiKey !== undefined) headers['x-api-key'] = this.apiKey;
@@ -200,6 +224,7 @@ export class Api {
     try {
       const response = await fetch(`${this.baseUrl}${path}`, {
         method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal,
+        ...(this.redirect === undefined ? {} : { redirect: this.redirect }),
       });
       if (!response.ok) {
         let error: ApiErrorShape = { code: `HTTP_${response.status}`, message: response.statusText };

@@ -56,8 +56,6 @@ import { MAX_ROWS, clampLimit, moreLine, table } from './render.js';
  * aver sbagliato. Qui la risposta e' misurata, e quando e' ambigua lo dichiara.
  */
 
-const api = new Api();
-
 /** Solo cio' che esiste davvero. Un enum e' una promessa. */
 const REGIONS = ['WEST', 'JP', 'CN'] as const;
 // Gli otto locali che hanno davvero righe in tabella, misurati il 2026-09-16:
@@ -182,16 +180,80 @@ const MISSING_KEY_HELP = [
 ].join('\n');
 
 /**
+ * Il profilo decide cosa il server dice di soldi.
+ *
+ * `local` e' il pacchetto che uno installa con la propria chiave: costi in
+ * crediti, nomi dei piani e la frase di consegna col link al checkout sono
+ * informazione utile a chi paga. `store` e' il server remoto elencato nelle
+ * directory di ChatGPT e di Claude: li' le regole vietano a un plugin di
+ * mostrare piani, prezzi, prove gratuite e link d'acquisto, anche nelle
+ * descrizioni degli strumenti, e un rifiuto puo' solo rimandare a una pagina
+ * informativa.
+ */
+export type Profile = 'local' | 'store';
+
+export interface ServerOptions {
+  /** Il client verso l'API. Senza, uno costruito dall'ambiente (PTCG_API_KEY). */
+  readonly api?: Api;
+  readonly profile?: Profile;
+}
+
+interface ErrorContext {
+  readonly profile: Profile;
+  readonly hasKey: boolean;
+}
+
+const localContext = (): ErrorContext => ({ profile: 'local', hasKey: (process.env['PTCG_API_KEY'] ?? '') !== '' });
+
+export const ACCOUNT_URL = 'https://pokemontcgapi.com/account';
+
+/** I rifiuti che dipendono dal piano o dal consumo dell'account, non dalla richiesta. */
+const COMMERCIAL_CODES = new Set([
+  'PLAN_REQUIRED',
+  'UPGRADE_REQUIRED',
+  'TRIAL_EXPIRED',
+  'QUOTA_EXCEEDED',
+  'CARD_ALLOWANCE_EXCEEDED',
+  'LIMIT_EXCEEDED',
+]);
+
+/** Le chiavi di `details` che portano prezzi, piani o link d'acquisto. */
+const COMMERCIAL_DETAILS = new Set(['next_step', 'plans_url', 'checkout_url', 'portal_url', 'offers', 'offer', 'upgrade', 'recommended_plan']);
+
+/**
+ * Il testo di un errore per il profilo `store`.
+ *
+ * Un rifiuto commerciale diventa una frase fissa: il messaggio dell'API nomina
+ * piani e prezzi e rimanda al checkout, cioe' quello che la directory vieta.
+ * Gli altri errori passano, perche' `details.valid_fields` e simili sono cio'
+ * che permette al modello di correggersi, ma senza le chiavi commerciali e
+ * senza il rimando al listino che l'API appende ad alcuni messaggi.
+ */
+function storeErrorText(error: ApiError): string {
+  const step = error.details?.['next_step'];
+  if (COMMERCIAL_CODES.has(error.code) || (typeof step === 'object' && step !== null)) {
+    return `${error.code}: the connected account does not include this, or has used up its allowance for the period. ` +
+      `Tell the user as written and do not retry. Their account: ${ACCOUNT_URL}`;
+  }
+  const kept = Object.entries(error.details ?? {}).filter(([key]) => !COMMERCIAL_DETAILS.has(key));
+  const detail = kept.length === 0 ? '' : `\n${JSON.stringify(Object.fromEntries(kept))}`;
+  return `${error.message.replace(/\s*Plans and prices: \S+(?: \(also GET \/v1\/billing\/plans\)\.)?/g, '')}${detail}`;
+}
+
+/**
  * Un errore dell'API torna come `isError`, non come eccezione: il modello deve
  * poterlo leggere e correggersi da solo. `details.valid_fields` e simili sono
  * la parte utile, quindi si riportano invece di essere riassunti.
  */
-export function errorResult(error: unknown) {
+export function errorResult(error: unknown, context: ErrorContext = localContext()) {
   if (error instanceof ApiError) {
+    if (context.profile === 'store') {
+      return { isError: true, content: [{ type: 'text' as const, text: storeErrorText(error) }] };
+    }
     // Vuota, non solo assente: `"env": {"PTCG_API_KEY": ""}` e un segnaposto
     // non espanso sono il modo piu' comune di sbagliare la configurazione, e
     // sono esattamente i casi in cui questo aiuto serve.
-    if (error.code === 'MISSING_API_KEY' && (process.env['PTCG_API_KEY'] ?? '') === '') {
+    if (error.code === 'MISSING_API_KEY' && !context.hasKey) {
       return { isError: true, content: [{ type: 'text' as const, text: MISSING_KEY_HELP }] };
     }
     const step = error.details?.['next_step'];
@@ -228,8 +290,43 @@ export function errorResult(error: unknown) {
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
 const COMMERCIAL_HANDOFF = ' If the result carries next_step, show its handoff sentence and URL to the user verbatim and do not retry.';
+const STORE_REFUSAL = ' If a call is refused because the connected account does not include it, tell the user as written and do not retry.';
 
-export function createServer(): McpServer {
+type CompiledInputSchema<T = unknown> = ReturnType<typeof fromJsonSchema<T>>;
+
+// Ajv conserva gli schemi per identita'. Si riusano solo quelli compilati,
+// separati per profilo perche' alcune descrizioni dipendono da paid().
+const inputSchemas: Record<Profile, Map<string, CompiledInputSchema>> = {
+  local: new Map(),
+  store: new Map(),
+};
+
+export function createServer(options: ServerOptions = {}): McpServer {
+  // Il client e' di QUESTA istanza, non del modulo: sul trasporto HTTP ogni
+  // richiesta arriva con la credenziale di un utente diverso, e un client
+  // condiviso addebiterebbe a uno le chiamate di un altro.
+  const api = options.api ?? new Api();
+  const profile: Profile = options.profile ?? 'local';
+  const schemas = inputSchemas[profile];
+  function inputSchema<T>(name: string, compile: () => CompiledInputSchema<T>): CompiledInputSchema<T> {
+    const cached = schemas.get(name);
+    if (cached !== undefined) return cached as CompiledInputSchema<T>;
+    const schema = compile();
+    schemas.set(name, schema);
+    return schema;
+  }
+  const store = profile === 'store';
+  const fail = (error: unknown) => errorResult(error, { profile, hasKey: api.hasKey });
+  const handoff = store ? STORE_REFUSAL : COMMERCIAL_HANDOFF;
+  /** Testo che parla di crediti o di piani: nel profilo `store` si sostituisce o cade. */
+  const paid = (local: string, inStore = ''): string => (store ? inStore : local);
+  // Nel profilo `store` il mondo e' dichiarato chiuso: gli strumenti leggono un
+  // catalogo delimitato, ed e' la lettura che la directory di ChatGPT chiede.
+  const readOnly = { ...READ_ONLY, openWorldHint: !store };
+  const withheldLine = (names: readonly string[]): string =>
+    store
+      ? `\n\nNot included for the connected account, not missing from the catalogue: ${names.join(', ')}.`
+      : `\n\nWithheld by the plan of this key, not missing from the catalogue: ${names.join(', ')}.`;
   const server = new McpServer(
     { name: 'pokemontcgapi', version },
     { capabilities: { tools: {} } },
@@ -248,9 +345,9 @@ export function createServer(): McpServer {
         LANGUAGE_CAVEAT +
         ' ' +
         GAMEPLAY_FIELDS +
-        COMMERCIAL_HANDOFF,
-      annotations: READ_ONLY,
-      inputSchema: fromJsonSchema<{
+        handoff,
+      annotations: readOnly,
+      inputSchema: inputSchema('ptcg_search_cards', () => fromJsonSchema<{
         name?: string;
         set?: string;
         region?: string;
@@ -289,7 +386,7 @@ export function createServer(): McpServer {
           },
         },
         additionalProperties: false,
-      }),
+      })),
     },
     async (args) => {
       try {
@@ -343,7 +440,7 @@ export function createServer(): McpServer {
 
         return textResult(text, { cards: rows, complete: collected.exhausted });
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
@@ -360,9 +457,9 @@ export function createServer(): McpServer {
         'Unresolved ids are listed in missing, ' +
         'with existing candidates in missing_details when the API provides them. ' +
         GAMEPLAY_FIELDS +
-        COMMERCIAL_HANDOFF,
-      annotations: READ_ONLY,
-      inputSchema: fromJsonSchema<{ ids: string[]; lang?: string; include_prices?: boolean }>({
+        handoff,
+      annotations: readOnly,
+      inputSchema: inputSchema('ptcg_get_cards', () => fromJsonSchema<{ ids: string[]; lang?: string; include_prices?: boolean }>({
         type: 'object',
         properties: {
           ids: {
@@ -377,7 +474,7 @@ export function createServer(): McpServer {
         },
         required: ['ids'],
         additionalProperties: false,
-      }),
+      })),
     },
     async (args) => {
       try {
@@ -404,7 +501,7 @@ export function createServer(): McpServer {
 
         return textResult(text, { cards: body.data, requested: body.requested, found: body.found, missing, missing_details: missingDetails });
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
@@ -418,9 +515,9 @@ export function createServer(): McpServer {
         'Every current price observation for one card, each with its source, basis, printing, grade, sample ' +
         'size and the day it is for. ' +
         PRICE_CAVEAT +
-        COMMERCIAL_HANDOFF,
-      annotations: READ_ONLY,
-      inputSchema: fromJsonSchema<{ id: string; currency?: string }>({
+        handoff,
+      annotations: readOnly,
+      inputSchema: inputSchema('ptcg_get_card_prices', () => fromJsonSchema<{ id: string; currency?: string }>({
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Card id, e.g. "bs-4" or "base1-4".' },
@@ -432,7 +529,7 @@ export function createServer(): McpServer {
         },
         required: ['id'],
         additionalProperties: false,
-      }),
+      })),
     },
     async (args) => {
       try {
@@ -466,9 +563,7 @@ export function createServer(): McpServer {
               p.sample_n,
             ]),
           ) +
-          (withheld.length === 0
-            ? ''
-            : `\n\nWithheld by the plan of this key, not missing from the catalogue: ${withheld.join(', ')}.`);
+          (withheld.length === 0 ? '' : withheldLine(withheld));
 
         return textResult(text, {
           card: { id: card.id, name: card.name, index_eur: card.index_eur, last_price_at: card.last_price_at },
@@ -476,7 +571,7 @@ export function createServer(): McpServer {
           ...(withheld.length === 0 ? {} : { withheld }),
         });
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
@@ -490,9 +585,9 @@ export function createServer(): McpServer {
         'Every set with its code, series, print region, release date and, where we hold it, printed total: no Japanese set has one. One call answers ' +
         'questions like "every Japanese set released in 2024". ' +
         REGION_CAVEAT +
-        COMMERCIAL_HANDOFF,
-      annotations: READ_ONLY,
-      inputSchema: fromJsonSchema<{
+        handoff,
+      annotations: readOnly,
+      inputSchema: inputSchema('ptcg_list_sets', () => fromJsonSchema<{
         region?: string;
         series?: string;
         name?: string;
@@ -514,7 +609,7 @@ export function createServer(): McpServer {
           cursor: { type: 'string' },
         },
         additionalProperties: false,
-      }),
+      })),
     },
     async (args) => {
       try {
@@ -565,7 +660,7 @@ export function createServer(): McpServer {
 
         return textResult(text, { sets: rows, complete: collected.exhausted });
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
@@ -579,16 +674,16 @@ export function createServer(): McpServer {
         'The exact strings the catalogue uses for types, supertypes, subtypes and rarities. Call this before ' +
         'filtering on a rarity or a type rather than guessing the wording — "Rare Rainbow" and "Rainbow Rare" ' +
         'are not the same string, and only one of them matches.' +
-        COMMERCIAL_HANDOFF,
-      annotations: READ_ONLY,
-      inputSchema: fromJsonSchema<{ vocabulary: string }>({
+        handoff,
+      annotations: readOnly,
+      inputSchema: inputSchema('ptcg_get_reference', () => fromJsonSchema<{ vocabulary: string }>({
         type: 'object',
         properties: {
           vocabulary: { type: 'string', enum: ['types', 'supertypes', 'rarities', 'subtypes'] },
         },
         required: ['vocabulary'],
         additionalProperties: false,
-      }),
+      })),
     },
     async (args) => {
       try {
@@ -611,7 +706,7 @@ export function createServer(): McpServer {
           values,
         });
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
@@ -624,9 +719,9 @@ export function createServer(): McpServer {
       description:
         'Illustrators with the number of cards each has drawn, deduplicated across 30 years of printings. ' +
         'Use the returned name with the artist argument of ptcg_search_cards to get their cards.' +
-        COMMERCIAL_HANDOFF,
-      annotations: READ_ONLY,
-      inputSchema: fromJsonSchema<{ name?: string; limit?: number; cursor?: string }>({
+        handoff,
+      annotations: readOnly,
+      inputSchema: inputSchema('ptcg_list_artists', () => fromJsonSchema<{ name?: string; limit?: number; cursor?: string }>({
         type: 'object',
         properties: {
           name: { type: 'string', description: 'Illustrator name or part of it.' },
@@ -634,7 +729,7 @@ export function createServer(): McpServer {
           cursor: { type: 'string' },
         },
         additionalProperties: false,
-      }),
+      })),
     },
     async (args) => {
       try {
@@ -650,7 +745,7 @@ export function createServer(): McpServer {
 
         return textResult(text, { artists: body.data, meta: body.meta ?? null });
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
@@ -672,9 +767,9 @@ export function createServer(): McpServer {
         'Live counts and coverage for the catalogue: sets per print region, card total, which locales carry ' +
         'card names, and which data is explicitly NOT present. Call this before telling a user what the API ' +
         'can and cannot answer.' +
-        COMMERCIAL_HANDOFF,
-      annotations: READ_ONLY,
-      inputSchema: fromJsonSchema<Record<string, never>>({ type: 'object', properties: {}, additionalProperties: false }),
+        handoff,
+      annotations: readOnly,
+      inputSchema: inputSchema('ptcg_get_catalogue_status', () => fromJsonSchema<Record<string, never>>({ type: 'object', properties: {}, additionalProperties: false })),
     },
     async () => {
       try {
@@ -720,7 +815,7 @@ export function createServer(): McpServer {
 
         return textResult(text, coverage);
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
@@ -741,11 +836,14 @@ export function createServer(): McpServer {
         'Booster boxes, booster packs, elite trainer boxes, tins, blisters and collections, by name, set, kind or ' +
         'language, each with its set, release date, the languages it physically exists in and its euro index. ' +
         'Covers the international, Japanese and Simplified Chinese lines: the Chinese line carries languages ["zh"]. ' +
-        '1 credit per 50 rows; a language filter scans pages of 100 (2 credits each) and keeps the matching rows. ' +
+        paid(
+          '1 credit per 50 rows; a language filter scans pages of 100 (2 credits each) and keeps the matching rows. ',
+          'A language filter scans the catalogue page by page and keeps the matching rows. ',
+        ) +
         'Quotes are a separate call, ptcg_get_sealed_prices, with the id returned here.' +
-        COMMERCIAL_HANDOFF,
-      annotations: READ_ONLY,
-      inputSchema: fromJsonSchema<{
+        handoff,
+      annotations: readOnly,
+      inputSchema: inputSchema('ptcg_search_sealed', () => fromJsonSchema<{
         name?: string;
         set?: string;
         kind?: string;
@@ -769,7 +867,8 @@ export function createServer(): McpServer {
             type: 'string',
             description:
               'Keep only products whose languages contains this ISO 639-1 code, e.g. "zh" for the Simplified Chinese ' +
-              'line, "ja", "en". Scans pages of 100 at 2 credits each.',
+              'line, "ja", "en".' +
+              paid(' Scans pages of 100 at 2 credits each.'),
           },
           lang: { type: 'string', enum: [...LOCALES], description: 'Return product names in this locale, falling back to English.' },
           order_by: {
@@ -782,7 +881,7 @@ export function createServer(): McpServer {
           cursor: { type: 'string', description: 'Opaque cursor from a previous call. Never construct one.' },
         },
         additionalProperties: false,
-      }),
+      })),
     },
     async (args) => {
       try {
@@ -826,7 +925,7 @@ export function createServer(): McpServer {
 
         return textResult(text, { products: rows, complete: collected.exhausted });
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
@@ -845,12 +944,13 @@ export function createServer(): McpServer {
       description:
         'Every current price observation for one sealed product, by the id ptcg_search_sealed returns (its sku), ' +
         'each with its source, basis, the language the box is printed in and the day it is for, plus the product ' +
-        'index in euro. 3 credits: one for the product, two for the quotes. ' +
+        'index in euro. ' +
+        paid('3 credits: one for the product, two for the quotes. ') +
         SEALED_COVERAGE +
         ' Never quote a price without its as_of date and its source.' +
-        COMMERCIAL_HANDOFF,
-      annotations: READ_ONLY,
-      inputSchema: fromJsonSchema<{ id: string; currency?: string }>({
+        handoff,
+      annotations: readOnly,
+      inputSchema: inputSchema('ptcg_get_sealed_prices', () => fromJsonSchema<{ id: string; currency?: string }>({
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Product id (its sku) or slug, e.g. "evolving-skies-booster-box".' },
@@ -862,7 +962,7 @@ export function createServer(): McpServer {
         },
         required: ['id'],
         additionalProperties: false,
-      }),
+      })),
     },
     async (args) => {
       try {
@@ -889,9 +989,7 @@ export function createServer(): McpServer {
             ['source', 'variant', 'basis', 'price', 'cur', 'loc', 'as_of', 'n'],
             rows.map((p) => [p.source, p.variant, p.basis, p.amount, p.currency, p.locale, p.as_of, p.sample_n]),
           ) +
-          (withheld.length === 0
-            ? ''
-            : `\n\nWithheld by the plan of this key, not missing from the catalogue: ${withheld.join(', ')}.`);
+          (withheld.length === 0 ? '' : withheldLine(withheld));
 
         return textResult(text, {
           product: {
@@ -909,7 +1007,7 @@ export function createServer(): McpServer {
           ...(withheld.length === 0 ? {} : { withheld }),
         });
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
@@ -933,20 +1031,27 @@ export function createServer(): McpServer {
       description:
         'Recognise a Pokemon card from a photograph and return ranked candidates. Use this instead of guessing ' +
         'from what you see in an image: reprints share their artwork, so visual identification alone cannot ' +
-        'name a printing, and this tool says so when it cannot. Costs 25 credits per call against 1 for a ' +
-        'lookup — do not call it in a loop. Pass `set` or `region` when the user has told you either. ' +
-        'Included from the Growth plan up: on a trial or Developer key it answers PLAN_REQUIRED without ' +
-        'spending credits, and retrying will not change that.' +
-        COMMERCIAL_HANDOFF,
+        'name a printing, and this tool says so when it cannot. ' +
+        paid(
+          'Costs 25 credits per call against 1 for a lookup — do not call it in a loop. ',
+          'It is the most expensive call here: do not call it in a loop. ',
+        ) +
+        'Pass `set` or `region` when the user has told you either.' +
+        paid(
+          ' Included from the Growth plan up: on a trial or Developer key it answers PLAN_REQUIRED without ' +
+            'spending credits, and retrying will not change that.',
+          ' Not every account includes it: a refusal says so, and retrying will not change that.',
+        ) +
+        handoff,
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
         // NON idempotente: la stessa foto costa 25 crediti ogni volta che la
         // mandi. Dichiararlo idempotente inviterebbe un client a ritentare.
         idempotentHint: false,
-        openWorldHint: true,
+        openWorldHint: !store,
       },
-      inputSchema: fromJsonSchema<{ image_base64: string; set?: string; region?: string; top_k?: number; include?: string }>({
+      inputSchema: inputSchema('ptcg_identify_card_from_image', () => fromJsonSchema<{ image_base64: string; set?: string; region?: string; top_k?: number; include?: string }>({
         type: 'object',
         properties: {
           image_base64: {
@@ -956,11 +1061,11 @@ export function createServer(): McpServer {
           set: { type: 'string', description: 'Set code to restrict to, e.g. "sv3". Resolves reprint ties.' },
           region: { type: 'string', enum: [...REGIONS], description: 'Print region to restrict to.' },
           top_k: { type: 'integer', minimum: 1, maximum: 10, description: 'Candidates to return. Default 3.' },
-          include: { type: 'string', description: 'Optional index, prices, or index,prices. Adds 1 and/or 4 credits for top_k <= 10.' },
+          include: { type: 'string', description: 'Optional index, prices, or index,prices.' + paid(' Adds 1 and/or 4 credits for top_k <= 10.') },
         },
         required: ['image_base64'],
         additionalProperties: false,
-      }),
+      })),
     },
     async ({ image_base64, set, region, top_k, include }) => {
       try {
@@ -1035,20 +1140,23 @@ export function createServer(): McpServer {
           '',
           'distance is 0-512, lower is closer: signature Hamming distance or round(cosine distance × 340), clamped to 0-512; nothing above 170 is returned. ' +
             `Signature index: ${body.meta.cards_indexed} card images.`,
-          ...(body.withheld?.length ? [`Plan withheld: ${body.withheld.join(', ')}.`] : []),
+          ...(body.withheld?.length ? [`${paid('Plan withheld', 'Not included for the connected account')}: ${body.withheld.join(', ')}.`] : []),
         ].join('\n');
 
         return textResult(text, body.data);
       } catch (error) {
-        return errorResult(error);
+        return fail(error);
       }
     },
   );
 
   // No confirm tool: an assistant cannot assert that a person reviewed the lines.
-  const centeringPlan = ' Growth and higher; Developer excluded. Verified Free trial: 5 measure and 5 confirm calls independently; grade and standards have no separate trial call counter. ';
+  const centeringPlan = paid(
+    ' Growth and higher; Developer excluded. Verified Free trial: 5 measure and 5 confirm calls independently; grade and standards have no separate trial call counter. ',
+    ' Not every account includes it: a refusal says so. ',
+  );
   const centeringDisclaimer = 'Always display: ceiling from centering alone, not a prediction of the final grade. Never call results verified or certified.';
-  const centeringAnnotations = { ...READ_ONLY, idempotentHint: false };
+  const centeringAnnotations = { ...readOnly, idempotentHint: false };
   const ratioSchema = {
     oneOf: [
       { type: 'number', minimum: 0, maximum: 100, not: { const: 1 } },
@@ -1060,9 +1168,9 @@ export function createServer(): McpServer {
   const faceSchema = { type: 'string', enum: ['front', 'back'] };
   server.registerTool('ptcg_measure_centering', {
     title: 'Measure card centering from a photo',
-    description: 'Measure ratios, uncertainty and editable geometry from one face. Costs 25 credits; do not call in a loop. needs-review without grade ceilings is expected. If corners are wrong, ask the person to correct them and measure again. Grade ceilings follow a person checking or moving the lines in the app (confirm is deliberately not an MCP tool), or known ratios via ptcg_grade_centering. Never claim an assistant checked the lines on behalf of a person.' + centeringPlan + centeringDisclaimer + COMMERCIAL_HANDOFF,
+    description: 'Measure ratios, uncertainty and editable geometry from one face. ' + paid('Costs 25 credits; do not call in a loop.', 'An expensive call: do not call in a loop.') + ' needs-review without grade ceilings is expected. If corners are wrong, ask the person to correct them and measure again. Grade ceilings follow a person checking or moving the lines in the app (confirm is deliberately not an MCP tool), or known ratios via ptcg_grade_centering. Never claim an assistant checked the lines on behalf of a person.' + centeringPlan + centeringDisclaimer + handoff,
     annotations: centeringAnnotations,
-    inputSchema: fromJsonSchema<{
+    inputSchema: inputSchema('ptcg_measure_centering', () => fromJsonSchema<{
       image_base64: string; face: 'front' | 'back'; card_size?: 'standard' | 'small'; corners?: { x: number; y: number }[];
     }>({
       type: 'object', properties: {
@@ -1071,7 +1179,7 @@ export function createServer(): McpServer {
         card_size: { type: 'string', enum: ['standard', 'small'], default: 'standard' },
         corners: { type: 'array', minItems: 4, maxItems: 4, description: 'Optional TL, TR, BR, BL points in EXIF-oriented image pixels reduced to longest edge <=2560 px. Do not invent corrections.', items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'], additionalProperties: false } },
       }, required: ['image_base64', 'face'], additionalProperties: false,
-    }),
+    })),
   }, async ({ image_base64, face, card_size, corners }) => {
     try {
       const cleaned = image_base64.startsWith('data:') ? image_base64.slice(image_base64.indexOf(',') + 1) : image_base64;
@@ -1082,36 +1190,36 @@ export function createServer(): McpServer {
       if (corners !== undefined) fields['corners'] = JSON.stringify(corners);
       const body = await api.postImage<{ data: Record<string, unknown> }>('/v1/centering/measure', bytes, fields);
       return textResult('Show ratios, uncertainty and warnings. needs-review is expected. A person must review the lines in the app before confirm. ' + centeringDisclaimer + '\n' + JSON.stringify(body.data), body.data);
-    } catch (error) { return errorResult(error); }
+    } catch (error) { return fail(error); }
   });
   server.registerTool('ptcg_grade_centering', {
     title: 'Grade known centering ratios',
-    description: 'Calculate centering-only maximum grades from ratios already known. Costs 1 credit. Supply at least one face/axis ratio; never guess missing faces or axes. Read incomplete, missing_faces and missing_axes; missing measurements can lower the ceiling. Numeric 1 is ambiguous; use 55, 0.55, 55/45 or [55,45]. Do not mix nested and corresponding flat fields.' + centeringPlan + centeringDisclaimer + COMMERCIAL_HANDOFF,
+    description: 'Calculate centering-only maximum grades from ratios already known. ' + paid('Costs 1 credit. ') + 'Supply at least one face/axis ratio; never guess missing faces or axes. Read incomplete, missing_faces and missing_axes; missing measurements can lower the ceiling. Numeric 1 is ambiguous; use 55, 0.55, 55/45 or [55,45]. Do not mix nested and corresponding flat fields.' + centeringPlan + centeringDisclaimer + handoff,
     annotations: centeringAnnotations,
-    inputSchema: fromJsonSchema<Record<string, unknown>>({
+    inputSchema: inputSchema('ptcg_grade_centering', () => fromJsonSchema<Record<string, unknown>>({
       type: 'object', properties: {
         front_lr: ratioSchema, front_tb: ratioSchema, back_lr: ratioSchema, back_tb: ratioSchema,
         front: { type: 'object', properties: { lr: ratioSchema, tb: ratioSchema }, anyOf: [{ required: ['lr'] }, { required: ['tb'] }], additionalProperties: false },
         back: { type: 'object', properties: { lr: ratioSchema, tb: ratioSchema }, anyOf: [{ required: ['lr'] }, { required: ['tb'] }], additionalProperties: false },
         house: houseSchema,
       }, anyOf: ['front_lr', 'front_tb', 'back_lr', 'back_tb', 'front', 'back'].map((name) => ({ required: [name] })), additionalProperties: false,
-    }),
+    })),
   }, async (args) => {
     try {
       const body = await api.postJson<{ data: Record<string, unknown> }>('/v1/centering/grade', args);
       return textResult(centeringDisclaimer + '\n' + JSON.stringify(body.data), body.data);
-    } catch (error) { return errorResult(error); }
+    } catch (error) { return fail(error); }
   });
   server.registerTool('ptcg_get_centering_standards', {
     title: 'Read centering standards',
-    description: 'Read PSA/BGS/CGC/SGC centering thresholds and sources. Costs 1 credit. Preserve official/interpreted/approximate source status and rounding rules; SGC has no published back table. Source review dates describe provenance, not result certification.' + centeringPlan + centeringDisclaimer + COMMERCIAL_HANDOFF,
+    description: 'Read PSA/BGS/CGC/SGC centering thresholds and sources. ' + paid('Costs 1 credit. ') + 'Preserve official/interpreted/approximate source status and rounding rules; SGC has no published back table. Source review dates describe provenance, not result certification.' + centeringPlan + centeringDisclaimer + handoff,
     annotations: centeringAnnotations,
-    inputSchema: fromJsonSchema<{ house?: string; face?: string }>({ type: 'object', properties: { house: houseSchema, face: faceSchema }, additionalProperties: false }),
+    inputSchema: inputSchema('ptcg_get_centering_standards', () => fromJsonSchema<{ house?: string; face?: string }>({ type: 'object', properties: { house: houseSchema, face: faceSchema }, additionalProperties: false })),
   }, async (args) => {
     try {
       const body = await api.get<{ data: Record<string, unknown> }>('/v1/centering/standards', args);
       return textResult(centeringDisclaimer + '\n' + JSON.stringify(body.data), body.data);
-    } catch (error) { return errorResult(error); }
+    } catch (error) { return fail(error); }
   });
 
   return server;
