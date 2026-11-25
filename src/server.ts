@@ -792,9 +792,10 @@ export function createServer(options: ServerOptions = {}): McpServer {
           sets_by_print_region: Object.fromEntries(perRegion.map((r) => [r.region, r.sets])),
           card_name_locales: [...LOCALES],
           // I valori ammessi da `?source=`, copiati da `validSources` nel Go.
-          // Diceva `EBAY_SOLD`, che non esiste e fa prendere un 400 a chi ci
-          // filtra, e ometteva PRICECHARTING, che e' la seconda fonte per volume.
-          price_sources: ['TCGPLAYER', 'PRICECHARTING', 'CARDMARKET', 'CARDTRADER', 'EBAY', 'COMMUNITY', 'PTCG_INDEX'],
+          // Nel 2026-09 diceva `EBAY_SOLD` quando il Go non lo conosceva, e chi ci
+          // filtrava prendeva un 400. Dal 2026-11-25 esiste davvero (venduti
+          // gradati, base SOLD) accanto a `EBAY` (inserzioni attive, ASKING).
+          price_sources: ['TCGPLAYER', 'PRICECHARTING', 'CARDMARKET', 'CARDTRADER', 'EBAY', 'EBAY_SOLD', 'COMMUNITY', 'PTCG_INDEX'],
           coverage_notes: [KOREAN_COVERAGE, GAMEPLAY_FIELDS, LANGUAGE_CAVEAT, SEALED_COVERAGE],
         };
 

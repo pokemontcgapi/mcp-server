@@ -30,7 +30,8 @@ number, and say which row you quoted.
 - Give the source and the `as_of` date with every price. Prices are at least a day old.
 - `basis` is `GUIDE` for a figure published by the source and `DERIVED` for one computed by the API.
   `PTCG_INDEX` is the API's own composite in EUR and carries `sample_n`.
-- eBay rows are asking prices, not sales. Say so when you quote one.
+- `EBAY` rows are asking prices, not sales. `EBAY_SOLD` rows are medians of completed sales, with
+  the number of sales in `sample_n`. Both are graded rows. Say which one you quoted.
 - A plan can withhold graded rows or non-English locales. The result names what was withheld. When
   it does, tell the user the rows are missing because of the plan, not that they do not exist.
 
