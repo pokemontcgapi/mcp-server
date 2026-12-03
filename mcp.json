@@ -2,7 +2,7 @@
   "mcpServers": {
     "pokemontcgapi": {
       "command": "npx",
-      "args": ["-y", "@pokemontcgapi/mcp@0.1.14"],
+      "args": ["-y", "@pokemontcgapi/mcp@0.1.15"],
       "env": {
         "PTCG_API_KEY": "${PTCG_API_KEY}"
       }
