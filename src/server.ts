@@ -374,7 +374,13 @@ export function createServer(options: ServerOptions = {}): McpServer {
           released_from: { type: 'string', description: 'ISO date, inclusive lower bound on the set release date.' },
           released_to: { type: 'string', description: 'ISO date, inclusive upper bound on the set release date.' },
           lang: { type: 'string', enum: [...LOCALES], description: 'Return card names in this locale.' },
-          order_by: { type: 'string', description: 'e.g. "-set.releaseDate", "name". Sorting always ends with id.' },
+          order_by: {
+            type: 'string',
+            description:
+              'Up to 4 comma-separated sort keys: id (default), name, number, rarity, hp, index_eur, last_price_at, ' +
+              'updated_at, created_at, release_date, set, artist. Prefix a key with "-" for descending order, ' +
+              'e.g. "-release_date". The final tiebreaker is id.',
+          },
           limit: { type: 'integer', minimum: 1, maximum: MAX_ROWS, description: `Rows, capped at ${MAX_ROWS}.` },
           cursor: { type: 'string', description: 'Opaque cursor from a previous call. Never construct one.' },
           q: {

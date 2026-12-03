@@ -247,6 +247,32 @@ The revision is the library's, not a claim of our own: `SUPPORTED_PROTOCOL_VERSI
 `@modelcontextprotocol/server@2.0.0` tops out at `2025-11-25`, so a client that asks for anything
 newer is answered with that. Verified against the published package, not read off a changelog.
 
+## Hosted server: connect by URL
+
+The same thirteen tools are also served from a hosted endpoint. Clients that support remote MCP
+over Streamable HTTP with OAuth can connect with this URL: there is no package to run and no key in
+a config file.
+
+```
+https://mcp.pokemontcgapi.com/mcp
+```
+
+1. Use a pokemontcgapi account you can sign in to on pokemontcgapi.com.
+   [The trial is free and needs no card.](https://pokemontcgapi.com/free-api-key?utm_source=npm&utm_medium=readme&utm_campaign=mcp_server&utm_content=hosted)
+   An account created with the terminal command above has no password yet: verify its email, then
+   set one from the [key recovery page](https://pokemontcgapi.com/account/recover).
+2. In a Grok Bot chat, send: `Connect the MCP server https://mcp.pokemontcgapi.com/mcp`
+3. A Connect card appears in the chat. Sign in with your pokemontcgapi account and approve the three
+   read scopes: `catalog:read`, `prices:read` and `vision:read`.
+4. Ask for something real, for example: `Find three Japanese Charizard cards with pokemontcgapi and show their index price.`
+
+Checked with Grok Bot on 28 November 2026: the server listed 13 tools, and a catalogue status call,
+a card search, a price lookup and a sealed product search used 8 trial credits in total.
+
+**If the trial has ended:** You can still connect and list the tools. Calls that use trial credits
+return `TRIAL_EXPIRED`, while `ptcg_get_reference` keeps working. Your plan and balance are on your
+[account page](https://pokemontcgapi.com/account).
+
 ## Over HTTP
 
 The package carries a second entry, `dist/http-main.js`, that serves the same thirteen tools over
