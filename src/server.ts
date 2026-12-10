@@ -170,7 +170,7 @@ const MISSING_KEY_HELP = [
   `curl -s -X POST "${process.env['PTCG_BASE_URL'] ?? DEFAULT_BASE_URL}/v1/accounts/free" \\`,
   '  -H "Content-Type: application/json" \\',
   '  -H "Idempotency-Key: $IDEM" \\',
-  '  -d \'{"email":"you@example.com"}\'',
+  '  -d \'{"email":"you@example.com","source":"mcp-server"}\'',
   '',
   'Lost the response? Repeat the exact same request (same Idempotency-Key, same body byte for byte, same network: same public IPv4 or the same IPv6 /64) within 24 hours and the response comes back, if stored, secret included; it is the original response, so a key rotated or revoked since then is not revived. A new Idempotency-Key for the same email returns 409 ACCOUNT_EXISTS; the same key with a different body returns 409 IDEMPOTENCY_CONFLICT.',
   'We store only a hash of the key; the signup response is kept for 24 hours so the same request can be replayed. Save `data.key.secret` now.',
