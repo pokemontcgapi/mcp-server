@@ -31,7 +31,7 @@ IDEM=$(uuidgen)
 curl -s -X POST "https://api.pokemontcgapi.com/v1/accounts/free" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: $IDEM" \
-  -d '{"email":"you@example.com"}'
+  -d '{"email":"you@example.com","source":"mcp-server-readme"}'
 ```
 
 Lost the response? Repeat the exact same request (same Idempotency-Key, same body byte for byte, same network: same public IPv4 or the same IPv6 /64) within 24 hours and the response comes back, if stored, secret included; it is the original response, so a key rotated or revoked since then is not revived. A new Idempotency-Key for the same email returns 409 ACCOUNT_EXISTS; the same key with a different body returns 409 IDEMPOTENCY_CONFLICT.
