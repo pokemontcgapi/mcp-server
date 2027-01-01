@@ -1,6 +1,6 @@
 {
   "name": "@pokemontcgapi/mcp",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "MCP server for the Pokémon TCG API: search cards, sets, illustrators and prices from any MCP client.",
   "license": "MIT",
   "type": "module",
@@ -42,7 +42,7 @@
     "test": "npm run build && node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.0.0"
+    "@modelcontextprotocol/server": "^2.6.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.7",

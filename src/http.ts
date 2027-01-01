@@ -30,6 +30,16 @@ import { createServer } from './server.js';
 /** Gli scope che l'API riconosce sulle rotte che i tredici strumenti leggono. */
 export const SCOPES = ['catalog:read', 'prices:read', 'vision:read'] as const;
 
+/**
+ * Il corpo piu' grande e' una foto in base64 dentro un JSON-RPC: l'API accetta
+ * 10 MiB di immagine, che in base64 sono poco piu' di 13.
+ *
+ * Lo stesso valore va passato alla libreria: dalla 2.1.0 `createMcpHandler` si
+ * ferma da solo a 4 MiB, e una foto oltre i 3 MB riceverebbe un 413 dopo aver
+ * superato il nostro controllo.
+ */
+export const MAX_BODY = 16 * 1024 * 1024;
+
 export interface AppConfig {
   /** L'URL pubblico dell'endpoint MCP: e' anche l'identificatore della risorsa (RFC 8707). */
   readonly publicUrl: URL;
@@ -108,7 +118,7 @@ export function createApp(config: AppConfig): App {
         profile: 'store',
       });
     },
-    config.onerror === undefined ? {} : { onerror: config.onerror },
+    { maxRequestBodySize: MAX_BODY, ...(config.onerror === undefined ? {} : { onerror: config.onerror }) },
   );
 
   const hosts = [config.publicUrl.hostname, 'localhost', '127.0.0.1', ...(config.allowedHosts ?? [])];

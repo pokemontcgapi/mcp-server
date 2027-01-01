@@ -25,11 +25,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { DEFAULT_BASE_URL } from './api.js';
-import { apiKeyVerifier, createApp, introspectionVerifier } from './http.js';
-
-// Il corpo piu' grande e' una foto in base64 dentro un JSON-RPC: l'API accetta
-// 10 MiB di immagine, che in base64 sono poco piu' di 13.
-const MAX_BODY = 16 * 1024 * 1024;
+import { MAX_BODY, apiKeyVerifier, createApp, introspectionVerifier } from './http.js';
 
 const log = (message: string): void => {
   process.stderr.write(`[pokemontcgapi-mcp-http] ${message}\n`);

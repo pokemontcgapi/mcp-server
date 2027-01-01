@@ -89,6 +89,27 @@ test('ogni richiesta chiama l API con il token di chi la fa', async (t) => {
   assert.ok(seen.every((s) => s.url.startsWith('http://api.internal/v1/artists')));
 });
 
+test('una foto da 10 MiB in base64 passa il limite della libreria e arriva all API', async (t) => {
+  // Il limite predefinito di createMcpHandler e' 4 MiB: sotto i 16 che il
+  // nostro ingresso accetta, e sotto una foto di telefono in base64.
+  const photo = Buffer.alloc(10 * 1024 * 1024, 7);
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    seen.push({ path: new URL(url).pathname, bytes: (await new Response(init.body).arrayBuffer()).byteLength });
+    return Response.json({ data: null, meta: {} });
+  });
+  const call = {
+    method: 'tools/call',
+    params: { name: 'ptcg_identify_card_from_image', arguments: { image_base64: photo.toString('base64') } },
+  };
+  const response = await app().fetch(rpc(call, KEY));
+  assert.equal(response.status, 200);
+  await response.text();
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].path, '/v1/vision/identify');
+  assert.ok(seen[0].bytes >= photo.byteLength, `arrivati ${seen[0].bytes} byte`);
+});
+
 test('tools/list su HTTP: tredici strumenti nel profilo store', async () => {
   const body = await message(await app().fetch(rpc({ method: 'tools/list' }, KEY)));
   assert.equal(body.result.tools.length, 13);
